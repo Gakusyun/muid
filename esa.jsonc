@@ -1,0 +1,7 @@
+{
+  "name": "muid",
+  "entry": "./src/esa.ts",
+  "assets": {
+    "directory": "./public"
+  }
+}
