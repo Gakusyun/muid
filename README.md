@@ -92,3 +92,4 @@ npm run dev          # 本地只调试 Cloudflare 入口：wrangler dev
 - query 与 urlencoded 请求体由代码自行解析，不依赖 `URLSearchParams` / `FormData`。
 - 运行配置全部在平台侧：CF 用 `wrangler.jsonc` vars 或控制台，ESA 用函数变量，EdgeOne 用环境变量；不使用 `.env`。
 - 仓库不包含本地构建脚本、部署脚本或 GitHub Actions，构建和部署都以各平台控制台的 Git 集成为准。
+- `npm run build` 是空操作，只用于满足 ESA / EdgeOne 控制台默认的构建命令；真正的入口编译由各平台完成。
