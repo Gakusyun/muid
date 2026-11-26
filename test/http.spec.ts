@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import moduleEntry from '../src/module-entry';
+import { VERSION } from '../src/version.generated';
 
 const BASE = 'https://muid.example.com';
 
@@ -9,6 +10,7 @@ interface IdJson {
 	len: number;
 	minuteTimestamp: number;
 	id: string;
+	version: string;
 }
 
 /** 错误响应体 */
@@ -36,16 +38,17 @@ describe('HTTP: GET', () => {
 		expect(id).not.toMatch(/[-_+/=]/);
 	});
 
-	it('format=json 返回 {seed, len, minuteTimestamp, id}', async () => {
+	it('format=json 返回 {seed, len, minuteTimestamp, id, version}', async () => {
 		const res = await fetchMuid('/?format=json&seed=abc&len=8');
 		expect(res.status).toBe(200);
 		expect(res.headers.get('Content-Type')).toMatch(/application\/json/);
 		const data = await json<IdJson>(res);
-		expect(Object.keys(data).sort()).toEqual(['id', 'len', 'minuteTimestamp', 'seed']);
+		expect(Object.keys(data).sort()).toEqual(['id', 'len', 'minuteTimestamp', 'seed', 'version']);
 		expect(data.seed).toBe('abc');
 		expect(data.len).toBe(8);
 		expect(data.id).toHaveLength(8);
 		expect(data.minuteTimestamp % 60).toBe(0);
+		expect(data.version).toBe(VERSION);
 	});
 
 	it('显式 timestamp 可复现同分钟 ID，且 immutable 缓存', async () => {
@@ -179,5 +182,47 @@ describe('HTTP: POST', () => {
 			body: JSON.stringify({ seed: 'same', timestamp: 1712345640, len: 20 }),
 		});
 		expect(await postRes.text()).toBe(await getRes.text());
+	});
+});
+
+describe('HTTP: version', () => {
+	it('?version / ?v 只返回完整 40 位 commit，忽略其他全部参数', async () => {
+		const res = await fetchMuid('/?version&len=abc&timestamp=bad&seed=x&format=json');
+		expect(res.status).toBe(200);
+		expect(res.headers.get('Content-Type')).toMatch(/text\/plain/);
+		expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+		const text = await res.text();
+		expect(text).toBe(VERSION);
+		expect(text).toMatch(/^[0-9a-f]{40}$/);
+
+		const alias = await fetchMuid('/?v');
+		expect(await alias.text()).toBe(VERSION);
+	});
+
+	it('POST 请求体中的 version 也生效（只看是否存在，不看取值）', async () => {
+		const res = await fetchMuid('/', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ version: false, len: 'bad' }),
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toBe(VERSION);
+	});
+
+	it('POST ?version 优先于不支持的 Content-Type', async () => {
+		const res = await fetchMuid('/?version', {
+			method: 'POST',
+			headers: { 'Content-Type': 'text/plain' },
+			body: 'hello',
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toBe(VERSION);
+	});
+
+	it('HEAD ?version 返回空 body + 版本响应头', async () => {
+		const res = await fetchMuid('/?version', { method: 'HEAD' });
+		expect(res.status).toBe(200);
+		expect(res.headers.get('Content-Type')).toMatch(/text\/plain/);
+		expect(await res.text()).toBe('');
 	});
 });

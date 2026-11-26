@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSeed, DEFAULT_LEN, generateId, MAX_LEN, ParamError, parseParams } from '../src/muid';
+import { cleanSeed, DEFAULT_LEN, generateId, isVersionRequest, MAX_LEN, ParamError, parseParams } from '../src/muid';
 
 const MINUTE = 1712345640; // 2024-04-06 00:54:00 UTC，60 的整数倍
 
@@ -55,6 +55,25 @@ describe('cleanSeed', () => {
 		expect(cleanSeed('!!!')).toBe('Gakusyun');
 		expect(cleanSeed(undefined)).toBe('Gakusyun');
 		expect(cleanSeed('')).toBe('Gakusyun');
+	});
+});
+
+describe('isVersionRequest', () => {
+	it('version / v 只要出现就命中，与取值无关', () => {
+		expect(isVersionRequest([['version', '']])).toBe(true);
+		expect(isVersionRequest([['v', '1']])).toBe(true);
+		expect(isVersionRequest([['version', 'false']])).toBe(true);
+	});
+
+	it('body 中的 version 同样命中', () => {
+		expect(isVersionRequest([], [['version', 'true']])).toBe(true);
+		expect(isVersionRequest([['v', '']], [['seed', 'x']])).toBe(true);
+	});
+
+	it('没有 version 时不命中', () => {
+		expect(isVersionRequest([])).toBe(false);
+		expect(isVersionRequest([['seed', 'x'], ['len', '8']])).toBe(false);
+		expect(isVersionRequest([], [['format', 'json']])).toBe(false);
 	});
 });
 

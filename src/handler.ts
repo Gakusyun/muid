@@ -1,4 +1,5 @@
-import { generateId, ParamError, parseParams } from './muid';
+import { generateId, isVersionRequest, ParamError, parseParams } from './muid';
+import { VERSION } from './version.generated';
 
 type Entries = [string, string][];
 
@@ -26,6 +27,17 @@ function jsonResponse(body: unknown, status: number, headers: Record<string, str
 			'Content-Type': 'application/json;charset=utf-8',
 			'Access-Control-Allow-Origin': '*',
 			...headers,
+		},
+	});
+}
+
+/** version 命中时只返回构建时注入的完整 commit SHA，不进入任何参数校验与 ID 生成 */
+function versionResponse(): Response {
+	return new Response(VERSION, {
+		headers: {
+			'Content-Type': 'text/plain;charset=utf-8',
+			'Access-Control-Allow-Origin': '*',
+			'Cache-Control': 'no-store',
 		},
 	});
 }
@@ -59,6 +71,8 @@ async function readBodyParams(request: Request): Promise<Entries | undefined> {
 
 async function handle(envSource: unknown, query: Entries, body?: Entries): Promise<Response> {
 	try {
+		if (isVersionRequest(query, body)) return versionResponse();
+
 		const params = parseParams(query, body, normalizeEnv(envSource));
 
 		const explicitTimestamp = params.timestamp !== undefined;
@@ -75,7 +89,7 @@ async function handle(envSource: unknown, query: Entries, body?: Entries): Promi
 		};
 
 		if (params.format === 'json') {
-			return jsonResponse({ seed: params.seed, len: params.len, minuteTimestamp: minuteTime, id }, 200, corsAndCache);
+			return jsonResponse({ seed: params.seed, len: params.len, minuteTimestamp: minuteTime, id, version: VERSION }, 200, corsAndCache);
 		}
 		return new Response(id, { headers: { 'Content-Type': 'text/plain;charset=utf-8', ...corsAndCache } });
 	} catch (err) {
@@ -93,6 +107,9 @@ async function dispatch(request: Request, envSource: unknown): Promise<Response>
 		return method === 'HEAD' ? new Response(null, { status: response.status, headers: response.headers }) : response;
 	}
 	if (method === 'POST') {
+		// version 覆盖所有参数（含请求体），无需解析 body
+		if (isVersionRequest(query)) return versionResponse();
+
 		let body: Entries | undefined;
 		try {
 			body = await readBodyParams(request);

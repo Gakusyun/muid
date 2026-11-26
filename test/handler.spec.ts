@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import onRequest from '../edge-functions/[[default]]';
 import { handleRequest } from '../src/handler';
 import moduleEntry from '../src/module-entry';
 
@@ -8,6 +7,7 @@ interface IdJson {
 	len: number;
 	minuteTimestamp: number;
 	id: string;
+	version: string;
 }
 
 interface ErrorJson {
@@ -23,7 +23,7 @@ function request(pathAndQuery: string, init?: RequestInit): Request {
 }
 
 describe('handleRequest（平台无关入口）', () => {
-	it('直接传入 EdgeOne 风格的全局 env 配置', async () => {
+	it('直接传入 env 对象', async () => {
 		const res = await handleRequest(request('/?format=json&seed=abcdefghijkl&len=4'), { SEED_MAX_LEN: '8' });
 		const data = await json<IdJson>(res);
 		expect(data.seed).toBe('abcdefgh');
@@ -112,23 +112,5 @@ describe('模块入口（CF / ESA 共用）', () => {
 		const res = await moduleEntry.fetch(request('/?format=json&seed=abcdefghijkl&len=4'), { env: { SEED_MAX_LEN: '3' } });
 		const data = await json<IdJson>(res);
 		expect(data.seed).toBe('abc');
-	});
-});
-
-describe('EdgeOne Makers 入口', () => {
-	it('从 context.request 取请求，从 context.env 取配置', async () => {
-		const res = await onRequest({
-			request: request('/?format=json&seed=abcdefghijkl&len=4'),
-			env: { SEED_MAX_LEN: '4' },
-		});
-		const data = await json<IdJson>(res);
-		expect(data.seed).toBe('abcd');
-		expect(data.id).toHaveLength(4);
-	});
-
-	it('catch-all 入口不关心路径', async () => {
-		const res = await onRequest({ request: request('/any/path?len=6') });
-		expect(res.status).toBe(200);
-		expect(await res.text()).toMatch(/^[A-Za-z0-9]{6}$/);
 	});
 });

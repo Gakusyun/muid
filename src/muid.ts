@@ -16,6 +16,7 @@ const ALIASES: Record<string, string> = {
 	l: 'len',
 	t: 'timestamp',
 	f: 'format',
+	v: 'version',
 };
 
 type Entries = Iterable<[string, string]>;
@@ -62,6 +63,18 @@ function parseTimestamp(raw: string | undefined): number | undefined {
 	if (/^\d+$/.test(raw) && raw.length <= 10) return Number(raw);
 	if (/^\d+$/.test(raw)) throw new ParamError('Invalid timestamp: only second-level Unix timestamps are supported (max 10 digits)');
 	throw new ParamError('Invalid timestamp: must be a non-negative Unix timestamp in seconds');
+}
+
+/**
+ * version 是开关参数：只要 query 或 body 中出现（含别名 v）即命中，与取值无关。
+ * 命中时调用方应忽略其他所有参数，直接返回构建时注入的版本。
+ */
+export function isVersionRequest(query: Entries, body?: Entries): boolean {
+	const merged = resolveEntries(query);
+	if (body) {
+		for (const [key, value] of resolveEntries(body)) merged.set(key, value);
+	}
+	return merged.has('version');
 }
 
 export interface ParsedParams {
