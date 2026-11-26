@@ -1,6 +1,6 @@
 {
   "name": "muid",
-  "entry": "./src/esa.ts",
+  "entry": "./src/module-entry.ts",
   "assets": {
     "directory": "./public"
   }

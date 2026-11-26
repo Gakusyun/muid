@@ -7,15 +7,14 @@ export interface MuidEnv {
 	SEED_MAX_LEN?: string;
 }
 
-/** 将各平台传入的 env（Cloudflare/ESA 的 env 对象、EdgeOne 的全局 env）收窄为字符串配置 */
+/** 从各平台传入的 env 中只提取字符串配置 */
 export function normalizeEnv(source: unknown): MuidEnv {
 	const env: MuidEnv = {};
 	if (typeof source !== 'object' || source === null) return env;
 	const record = source as Record<string, unknown>;
 	for (const key of ['SEED_DEFAULT', 'SEED_MAX_LEN'] as const) {
 		const value = record[key];
-		if (typeof value === 'string') env[key] = value;
-		else if (typeof value === 'number' || typeof value === 'boolean') env[key] = String(value);
+		if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') env[key] = String(value);
 	}
 	return env;
 }
@@ -31,64 +30,31 @@ function jsonResponse(body: unknown, status: number, headers: Record<string, str
 	});
 }
 
-/** 容错解码：非法百分号编码时原样返回，避免边缘运行时抛出异常 */
-function decodeComponent(value: string): string {
-	try {
-		return decodeURIComponent(value.replace(/\+/g, ' '));
-	} catch {
-		return value;
-	}
-}
-
-/** 解析 a=1&b=2 形式的参数串，query 与 urlencoded 请求体共用 */
-function parseEntries(source: string): Entries {
-	const entries: Entries = [];
-	for (const pair of source.split('&')) {
-		if (!pair) continue;
-		const eq = pair.indexOf('=');
-		const key = eq < 0 ? pair : pair.slice(0, eq);
-		const value = eq < 0 ? '' : pair.slice(eq + 1);
-		entries.push([decodeComponent(key), decodeComponent(value)]);
-	}
-	return entries;
-}
-
-/** 从 request.url 手动解析 query：不依赖 URLSearchParams（ESA 运行时文档未列出该 API） */
-function parseQuery(url: string): Entries {
-	const start = url.indexOf('?');
-	if (start < 0) return [];
-	const end = url.indexOf('#', start);
-	return parseEntries(url.slice(start + 1, end < 0 ? undefined : end));
-}
-
-/** 按 UTF-8 读取请求体：不用 request.text()，避免运行时按 Content-Type 猜测编码 */
-function readText(request: Request): Promise<string> {
-	return request.arrayBuffer().then((buffer) => new TextDecoder().decode(buffer));
+/** 按 UTF-8 读取请求体，避免运行时按 Content-Type 猜测编码 */
+async function readText(request: Request): Promise<string> {
+	return new TextDecoder().decode(await request.arrayBuffer());
 }
 
 /** 读取请求体参数：JSON 对象或 urlencoded 表单；类型不支持时返回 undefined */
 async function readBodyParams(request: Request): Promise<Entries | undefined> {
 	const contentType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
-	if (contentType === 'application/json') {
-		let data: unknown;
-		try {
-			data = JSON.parse(await readText(request));
-		} catch {
-			throw new ParamError('Invalid JSON body: must be a JSON object');
-		}
-		if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-			throw new ParamError('Invalid JSON body: must be a JSON object');
-		}
-		return Object.entries(data).flatMap(([key, value]) => {
-			if (typeof value === 'string') return [[key, value] as [string, string]];
-			if (typeof value === 'number' || typeof value === 'boolean') return [[key, String(value)] as [string, string]];
-			return [];
-		});
+	if (contentType !== 'application/json' && contentType !== 'application/x-www-form-urlencoded') return undefined;
+
+	const text = await readText(request);
+	if (contentType === 'application/x-www-form-urlencoded') return [...new URLSearchParams(text)];
+
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		throw new ParamError('Invalid JSON body: must be a JSON object');
 	}
-	if (contentType === 'application/x-www-form-urlencoded') {
-		return parseEntries(await readText(request));
-	}
-	return undefined;
+	if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new ParamError('Invalid JSON body: must be a JSON object');
+	return Object.entries(data).flatMap(([key, value]) => {
+		if (typeof value === 'string') return [[key, value] as [string, string]];
+		if (typeof value === 'number' || typeof value === 'boolean') return [[key, String(value)] as [string, string]];
+		return [];
+	});
 }
 
 async function handle(envSource: unknown, query: Entries, body?: Entries): Promise<Response> {
@@ -111,16 +77,9 @@ async function handle(envSource: unknown, query: Entries, body?: Entries): Promi
 		if (params.format === 'json') {
 			return jsonResponse({ seed: params.seed, len: params.len, minuteTimestamp: minuteTime, id }, 200, corsAndCache);
 		}
-		return new Response(id, {
-			headers: {
-				'Content-Type': 'text/plain;charset=utf-8',
-				...corsAndCache,
-			},
-		});
+		return new Response(id, { headers: { 'Content-Type': 'text/plain;charset=utf-8', ...corsAndCache } });
 	} catch (err) {
-		if (err instanceof ParamError) {
-			return jsonResponse({ error: err.message }, 400);
-		}
+		if (err instanceof ParamError) return jsonResponse({ error: err.message }, 400);
 		console.error('ID generation error:', err);
 		return jsonResponse({ error: 'Internal Server Error' }, 500, { 'Cache-Control': 'no-cache, no-store, must-revalidate' });
 	}
@@ -128,11 +87,10 @@ async function handle(envSource: unknown, query: Entries, body?: Entries): Promi
 
 async function dispatch(request: Request, envSource: unknown): Promise<Response> {
 	const method = request.method.toUpperCase();
-	const query = parseQuery(request.url);
+	const query: Entries = [...new URL(request.url).searchParams];
 	if (method === 'GET' || method === 'HEAD') {
 		const response = await handle(envSource, query);
-		if (method === 'HEAD') return new Response(null, { status: response.status, headers: response.headers });
-		return response;
+		return method === 'HEAD' ? new Response(null, { status: response.status, headers: response.headers }) : response;
 	}
 	if (method === 'POST') {
 		let body: Entries | undefined;

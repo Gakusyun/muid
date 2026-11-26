@@ -1,5 +1,5 @@
-import { exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
+import moduleEntry from '../src/module-entry';
 
 const BASE = 'https://muid.example.com';
 
@@ -16,18 +16,18 @@ interface ErrorJson {
 	error: string;
 }
 
-/** Workers 运行时的 Response.json() 返回 unknown，统一在此收窄为具体类型 */
+/** Node / Workers 的 Response.json() 返回 unknown，统一在此收窄为具体类型 */
 function json<T>(res: Response): Promise<T> {
 	return res.json() as Promise<T>;
 }
 
-function get(pathAndQuery: string, init?: RequestInit): Promise<Response> {
-	return exports.default.fetch(`${BASE}${pathAndQuery}`, init);
+function fetchMuid(pathAndQuery: string, init?: RequestInit): Promise<Response> {
+	return moduleEntry.fetch(new Request(`${BASE}${pathAndQuery}`, init), {});
 }
 
 describe('HTTP: GET', () => {
 	it('默认返回 32 位纯文本 ID，带 CORS 和分钟级缓存', async () => {
-		const res = await get('/');
+		const res = await fetchMuid('/');
 		expect(res.status).toBe(200);
 		expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
 		expect(res.headers.get('Cache-Control')).toMatch(/^public, max-age=\d{1,2}$/);
@@ -37,7 +37,7 @@ describe('HTTP: GET', () => {
 	});
 
 	it('format=json 返回 {seed, len, minuteTimestamp, id}', async () => {
-		const res = await get('/?format=json&seed=abc&len=8');
+		const res = await fetchMuid('/?format=json&seed=abc&len=8');
 		expect(res.status).toBe(200);
 		expect(res.headers.get('Content-Type')).toMatch(/application\/json/);
 		const data = await json<IdJson>(res);
@@ -49,8 +49,8 @@ describe('HTTP: GET', () => {
 	});
 
 	it('显式 timestamp 可复现同分钟 ID，且 immutable 缓存', async () => {
-		const res1 = await get('/?seed=abc&timestamp=1712345640&format=json');
-		const res2 = await get('/?seed=abc&timestamp=1712345640&format=json');
+		const res1 = await fetchMuid('/?seed=abc&timestamp=1712345640&format=json');
+		const res2 = await fetchMuid('/?seed=abc&timestamp=1712345640&format=json');
 		const [a, b] = await Promise.all([json<IdJson>(res1), json<IdJson>(res2)]);
 		expect(a.id).toBe(b.id);
 		expect(a.minuteTimestamp).toBe(1712345640);
@@ -58,21 +58,21 @@ describe('HTTP: GET', () => {
 	});
 
 	it('不同 timestamp（跨分钟）得到不同 ID', async () => {
-		const res1 = await get('/?seed=abc&timestamp=1712345640&format=json');
-		const res2 = await get('/?seed=abc&timestamp=1712345700&format=json');
+		const res1 = await fetchMuid('/?seed=abc&timestamp=1712345640&format=json');
+		const res2 = await fetchMuid('/?seed=abc&timestamp=1712345700&format=json');
 		const [a, b] = await Promise.all([json<IdJson>(res1), json<IdJson>(res2)]);
 		expect(a.id).not.toBe(b.id);
 	});
 
 	it('短长度是长长度的前缀', async () => {
-		const res1 = await get('/?seed=abc&timestamp=1712345640&len=4');
-		const res2 = await get('/?seed=abc&timestamp=1712345640&len=16');
+		const res1 = await fetchMuid('/?seed=abc&timestamp=1712345640&len=4');
+		const res2 = await fetchMuid('/?seed=abc&timestamp=1712345640&len=16');
 		const [short, long] = await Promise.all([res1.text(), res2.text()]);
 		expect(long.startsWith(short)).toBe(true);
 	});
 
 	it('别名生效且全名优先', async () => {
-		const res = await get('/?s=abc&seed=full&l=8&format=json');
+		const res = await fetchMuid('/?s=abc&seed=full&l=8&format=json');
 		const data = await json<IdJson>(res);
 		expect(data.seed).toBe('full');
 		expect(data.len).toBe(8);
@@ -80,7 +80,7 @@ describe('HTTP: GET', () => {
 
 	it('参数非法返回 400 + JSON 错误', async () => {
 		for (const query of ['?len=abc', '?len=257', '?len=0', '?t=1712345678901', '?timestamp=-5']) {
-			const res = await get(query);
+			const res = await fetchMuid(query);
 			expect(res.status, query).toBe(400);
 			expect(res.headers.get('Content-Type')).toMatch(/application\/json/);
 			expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
@@ -90,7 +90,7 @@ describe('HTTP: GET', () => {
 	});
 
 	it('不支持的方法返回 405 + Allow 头', async () => {
-		const res = await exports.default.fetch(`${BASE}/`, { method: 'PUT' });
+		const res = await fetchMuid('/', { method: 'PUT' });
 		expect(res.status).toBe(405);
 		expect(res.headers.get('Allow')).toBe('GET, HEAD, POST');
 		const data = await json<ErrorJson>(res);
@@ -98,7 +98,7 @@ describe('HTTP: GET', () => {
 	});
 
 	it('HEAD 返回空 body + GET 的响应头', async () => {
-		const res = await exports.default.fetch(`${BASE}/?len=8`, { method: 'HEAD' });
+		const res = await fetchMuid('/?len=8', { method: 'HEAD' });
 		expect(res.status).toBe(200);
 		expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
 		expect(await res.text()).toBe('');
@@ -107,7 +107,7 @@ describe('HTTP: GET', () => {
 
 describe('HTTP: POST', () => {
 	it('JSON 请求体生效', async () => {
-		const res = await exports.default.fetch(`${BASE}/?format=json`, {
+		const res = await fetchMuid('/?format=json', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ seed: 'post', len: 12, timestamp: 1712345640 }),
@@ -121,7 +121,7 @@ describe('HTTP: POST', () => {
 	});
 
 	it('urlencoded 表单生效', async () => {
-		const res = await exports.default.fetch(`${BASE}/?format=json`, {
+		const res = await fetchMuid('/?format=json', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 			body: 'seed=form&len=10&timestamp=1712345640',
@@ -133,7 +133,7 @@ describe('HTTP: POST', () => {
 	});
 
 	it('body 覆盖同名 query 参数', async () => {
-		const res = await exports.default.fetch(`${BASE}/?seed=query&format=json`, {
+		const res = await fetchMuid('/?seed=query&format=json', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ seed: 'body' }),
@@ -143,7 +143,7 @@ describe('HTTP: POST', () => {
 	});
 
 	it('不支持的 Content-Type 返回 400', async () => {
-		const res = await exports.default.fetch(`${BASE}/`, {
+		const res = await fetchMuid('/', {
 			method: 'POST',
 			headers: { 'Content-Type': 'text/plain' },
 			body: 'hello',
@@ -154,7 +154,7 @@ describe('HTTP: POST', () => {
 	});
 
 	it('非法 JSON 请求体返回 400', async () => {
-		const res = await exports.default.fetch(`${BASE}/`, {
+		const res = await fetchMuid('/', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: '{not json',
@@ -163,7 +163,7 @@ describe('HTTP: POST', () => {
 	});
 
 	it('POST 参数非法返回 400', async () => {
-		const res = await exports.default.fetch(`${BASE}/`, {
+		const res = await fetchMuid('/', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ len: '999' }),
@@ -172,8 +172,8 @@ describe('HTTP: POST', () => {
 	});
 
 	it('POST 与 GET 对相同参数生成相同 ID', async () => {
-		const getRes = await get('/?seed=same&timestamp=1712345640&len=20');
-		const postRes = await exports.default.fetch(`${BASE}/`, {
+		const getRes = await fetchMuid('/?seed=same&timestamp=1712345640&len=20');
+		const postRes = await fetchMuid('/', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ seed: 'same', timestamp: 1712345640, len: 20 }),

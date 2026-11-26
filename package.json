@@ -7,12 +7,10 @@
     "build": "node -e \"console.log('no-op build: each platform compiles its own entry')\"",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
-    "start": "wrangler dev",
-    "type-check": "wrangler types && tsc && tsc -p test",
-    "test": "wrangler types && vitest run"
+    "type-check": "tsc && tsc -p test",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.4.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11",
     "wrangler": "^4.149.0"
